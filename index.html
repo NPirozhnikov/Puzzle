@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Пазл Формула-1 (25x25)</title>
+    <style>
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body {
+            margin: 0; padding: 10px; background: #18181B; color: #FFFFFF;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+            display: flex; flex-direction: column; align-items: center;
+            overflow-x: hidden; user-select: none;
+        }
+        #game-wrap { width: 100%; max-width: 600px; display: flex; flex-direction: column; align-items: center; }
+        .header {
+            display: flex; justify-content: space-between; align-items: center;
+            width: 100%; margin-bottom: 8px;
+        }
+        .header h3 { margin: 0; color: #EF4444; font-size: 16px; }
+        .controls {
+            display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px;
+            width: 100%; justify-content: space-between; align-items: center;
+        }
+        .btn-group { display: flex; gap: 6px; flex-wrap: wrap; }
+        button, .upload-btn {
+            padding: 7px 10px; font-size: 12px; font-weight: 600; cursor: pointer;
+            border: none; border-radius: 6px; color: white; background: #3F3F46;
+            display: inline-flex; align-items: center; justify-content: center;
+        }
+        button:active, .upload-btn:active { opacity: 0.8; }
+        #pz-edge-btn { background: #2563EB; }
+        #pz-reset-btn { background: #EF4444; }
+        .upload-btn { background: #27272A; border: 1px solid #3F3F46; color: #E4E4E7; }
+        .board-box {
+            position: relative; width: 100%; aspect-ratio: 3 / 2;
+            border: 2px solid #52525B; border-radius: 8px; background: #09090B;
+            overflow: hidden; touch-action: none;
+        }
+        #pz-board, #pz-preview { width: 100%; height: 100%; display: block; }
+        #pz-preview { position: absolute; top: 0; left: 0; display: none; pointer-events: none; opacity: 0.92; }
+        #pz-win {
+            display: none; position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(24, 24, 27, 0.9); flex-direction: column;
+            justify-content: center; align-items: center; text-align: center; padding: 16px;
+        }
+        .tray-section { width: 100%; margin-top: 10px; }
+        .tray-info {
+            display: flex; justify-content: space-between; font-size: 11px;
+            color: #A1A1AA; margin-bottom: 4px;
+        }
+        #pz-tray-wrap {
+            width: 100%; height: 68px; overflow-x: auto; overflow-y: hidden;
+            background: #27272A; border: 1px solid #3F3F46; border-radius: 8px;
+            padding: 6px; -webkit-overflow-scrolling: touch;
+        }
+        #pz-tray { height: 42px; display: block; }
+    </style>
+</head>
+<body>
+    <div id="game-wrap">
+        <div class="header">
+            <h3>🏎️ ПАЗЛ Ф1 (25×25)</h3>
+            <div style="font-size:13px;color:#A1A1AA;">Собрано: <b id="pz-prog" style="color:#10B981;">0 / 625</b></div>
+        </div>
+
+        <div class="controls">
+            <div class="btn-group">
+                <button id="pz-hint-btn">👁 Образец</button>
+                <button id="pz-edge-btn">🔲 Рамка</button>
+                <button id="pz-reset-btn">🔄 Заново</button>
+            </div>
+            <label class="upload-btn">
+                📁 Своё фото <input type="file" id="pz-upload" accept="image/*" style="display:none;">
+            </label>
+        </div>
+
+        <div class="board-box" id="board-box">
+            <canvas id="pz-board" width="600" height="400"></canvas>
+            <canvas id="pz-preview" width="600" height="400"></canvas>
+            <div id="pz-win">
+                <div style="font-size:40px;margin-bottom:8px;">🏆🏁</div>
+                <h2 style="margin:0 0 8px 0;color:#10B981;font-size:20px;">ГРАН-ПРИ ВЫИГРАН!</h2>
+                <p style="margin:0 0 16px 0;color:#D4D4D8;font-size:13px;">Все 625 элементов объединены в единую картину!</p>
+                <button id="pz-again-btn" style="padding:10px 24px;font-size:14px;background:#10B981;">Собрать заново</button>
+            </div>
+        </div>
+
+        <div class="tray-section">
+            <div class="tray-info">
+                <span>⬇️ Нажмите на деталь в ленте, чтобы перенести на поле:</span>
+                <span id="pz-tray-cnt">В ленте: 625</span>
+            </div>
+            <div id="pz-tray-wrap">
+                <canvas id="pz-tray" height="42"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function() {
+        const el = id => document.getElementById(id);
+        const board = el('pz-board'), ctx = board.getContext('2d');
+        const prevCvs = el('pz-preview'), prevCtx = prevCvs.getContext('2d');
+        const tray = el('pz-tray'), tCtx = tray.getContext('2d');
+
+        const W = 600, H = 400, N = 25;
+        const TW = W / N, TH = H / N;
+        const TRAY_STEP = 36;
+
+        let srcCvs = document.createElement('canvas');
+        srcCvs.width = W; srcCvs.height = H;
+
+        let pieces = [];
+        let trayList = [];
+        let dragGroup = null, dragOffX = 0, dragOffY = 0, dragX = 0, dragY = 0;
+        let showEdgesOnly = false, isSolved = false, hintActive = false;
+
+        function drawF1Scene() {
+            const c = srcCvs.getContext('2d');
+            const sky = c.createLinearGradient(0, 0, 0, 220);
+            sky.addColorStop(0, '#0F172A'); sky.addColorStop(0.55, '#9A3412'); sky.addColorStop(1, '#F97316');
+            c.fillStyle = sky; c.fillRect(0, 0, W, 220);
+
+            c.fillStyle = '#FDE047'; c.beginPath(); c.arc(475, 140, 44, 0, Math.PI * 2); c.fill();
+            c.fillStyle = '#1E293B'; c.fillRect(40, 155, 220, 65);
+            c.fillStyle = '#334155'; c.fillRect(300, 120, 42, 100);
+            for (let i = 0; i < 20; i++) {
+                c.fillStyle = i % 2 === 0 ? '#EF4444' : '#F8FAFC';
+                c.fillRect(45 + i * 10, 168, 8, 7);
+            }
+
+            c.fillStyle = '#27272A'; c.fillRect(0, 220, W, 180);
+            for (let x = 0; x < W; x += 30) {
+                c.fillStyle = (x / 30) % 2 === 0 ? '#DC2626' : '#F8FAFC';
+                c.fillRect(x, 220, 30, 14);
+                c.fillRect(x, 382, 30, 18);
+            }
+
+            c.strokeStyle = 'rgba(255,255,255,0.28)'; c.lineWidth = 2;
+            [[25,260,110],[450,250,120],[20,355,140],[470,360,100]].forEach(([x,y,l]) => {
+                c.beginPath(); c.moveTo(x,y); c.lineTo(x+l,y); c.stroke();
+            });
+
+            c.fillStyle = 'rgba(0,0,0,0.55)'; c.beginPath(); c.ellipse(305, 342, 205, 20, 0, 0, Math.PI * 2); c.fill();
+            c.fillStyle = '#991B1B'; c.fillRect(105, 245, 20, 60);
+            c.fillStyle = '#EF4444'; c.fillRect(96, 238, 40, 15);
+            c.fillStyle = '#F8FAFC'; c.fillRect(98, 242, 36, 4);
+
+            c.fillStyle = '#DC2626';
+            c.beginPath();
+            c.moveTo(125, 312); c.lineTo(162, 266); c.lineTo(275, 266);
+            c.lineTo(495, 308); c.lineTo(495, 324); c.lineTo(125, 324);
+            c.closePath(); c.fill();
+
+            c.fillStyle = '#18181B';
+            c.beginPath(); c.moveTo(195, 324); c.lineTo(232, 282); c.lineTo(318, 282); c.lineTo(345, 324); c.closePath(); c.fill();
+            c.fillStyle = '#F8FAFC'; c.fillRect(345, 306, 118, 5);
+            c.fillStyle = '#FACC15'; c.font = 'bold 20px Arial'; c.fillText('1', 370, 302);
+
+            c.fillStyle = '#09090B'; c.beginPath(); c.arc(282, 266, 22, Math.PI, 0); c.fill();
+            c.fillStyle = '#FACC15'; c.beginPath(); c.arc(278, 258, 11, 0, Math.PI * 2); c.fill();
+            c.fillStyle = '#38BDF8'; c.fillRect(280, 254, 10, 5);
+            c.strokeStyle = '#E4E4E7'; c.lineWidth = 4;
+            c.beginPath(); c.moveTo(260, 266); c.quadraticCurveTo(285, 244, 308, 268); c.stroke();
+
+            c.fillStyle = '#EF4444'; c.fillRect(468, 314, 52, 12);
+            c.fillStyle = '#18181B'; c.fillRect(480, 308, 18, 18);
+
+            [168, 432].forEach(wx => {
+                c.fillStyle = '#09090B'; c.beginPath(); c.arc(wx, 316, 32, 0, Math.PI * 2); c.fill();
+                c.strokeStyle = '#EF4444'; c.lineWidth = 4; c.beginPath(); c.arc(wx, 316, 21, 0, Math.PI * 2); c.stroke();
+                c.fillStyle = '#52525B'; c.beginPath(); c.arc(wx, 316, 13, 0, Math.PI * 2); c.fill();
+                c.fillStyle = '#FACC15'; c.beginPath(); c.arc(wx, 316, 5, 0, Math.PI * 2); c.fill();
+            });
+
+            prevCtx.drawImage(srcCvs, 0, 0);
+        }
+
+        function initGame() {
+            pieces = [];
+            let id = 0;
+            for (let r = 0; r < N; r++) {
+                for (let c = 0; c < N; c++) {
+                    pieces.push({ id: id, r: r, c: c, onBoard: false, bx: 0, by: 0, group: id });
+                    id++;
+                }
+            }
+            trayList = [...pieces];
+            for (let i = trayList.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [trayList[i], trayList[j]] = [trayList[j], trayList[i]];
+            }
+            dragGroup = null; isSolved = false;
+            el('pz-win').style.display = 'none';
+            updateStats();
+            drawTray();
+            drawBoard();
+        }
+
+        function getVisibleTray() {
+            return showEdgesOnly
+                ? trayList.filter(p => p.r === 0 || p.r === N - 1 || p.c === 0 || p.c === N - 1)
+                : trayList;
+        }
+
+        function updateStats() {
+            const onB = pieces.filter(p => p.onBoard).length;
+            el('pz-prog').innerText = onB + ' / 625';
+            el('pz-tray-cnt').innerText = 'В ленте: ' + trayList.length;
+        }
+
+        function drawTray() {
+            const list = getVisibleTray();
+            tray.width = Math.max(580, list.length * TRAY_STEP + 10);
+            tCtx.clearRect(0, 0, tray.width, tray.height);
+            list.forEach((p, idx) => {
+                const x = idx * TRAY_STEP + 5, y = 12;
+                tCtx.drawImage(srcCvs, p.c * TW, p.r * TH, TW, TH, x, y, TW, TH);
+                tCtx.strokeStyle = '#71717A'; tCtx.lineWidth = 1;
+                tCtx.strokeRect(x, y, TW, TH);
+            });
+        }
+
+        function drawBoard() {
+            ctx.clearRect(0, 0, W, H);
+            ctx.strokeStyle = '#1F1F23'; ctx.lineWidth = 1;
+            for (let r = 1; r < N; r++) { ctx.beginPath(); ctx.moveTo(0, r * TH); ctx.lineTo(W, r * TH); ctx.stroke(); }
+            for (let c = 1; c < N; c++) { ctx.beginPath(); ctx.moveTo(c * TW, 0); ctx.lineTo(c * TW, H); ctx.stroke(); }
+
+            const boardPieces = pieces.filter(p => p.onBoard && (!dragGroup || p.group !== dragGroup));
+            const activePieces = dragGroup !== null ? pieces.filter(p => p.group === dragGroup) : [];
+
+            const renderList = (list, isDragged) => {
+                const set = new Set(list.map(p => p.r + ',' + p.c));
+                list.forEach(p => {
+                    const px = isDragged ? (dragX - dragOffX + p.c * TW) : p.bx;
+                    const py = isDragged ? (dragY - dragOffY + p.r * TH) : p.by;
+                    ctx.drawImage(srcCvs, p.c * TW, p.r * TH, TW, TH, px, py, TW, TH);
+
+                    if (!isSolved) {
+                        ctx.strokeStyle = isDragged ? '#FACC15' : '#38BDF8';
+                        ctx.lineWidth = isDragged ? 2 : 1.2;
+                        ctx.beginPath();
+                        if (!set.has((p.r - 1) + ',' + p.c)) { ctx.moveTo(px, py); ctx.lineTo(px + TW, py); }
+                        if (!set.has((p.r + 1) + ',' + p.c)) { ctx.moveTo(px, py + TH); ctx.lineTo(px + TW, py + TH); }
+                        if (!set.has(p.r + ',' + (p.c - 1))) { ctx.moveTo(px, py); ctx.lineTo(px, py + TH); }
+                        if (!set.has(p.r + ',' + (p.c + 1))) { ctx.moveTo(px + TW, py); ctx.lineTo(px + TW, py + TH); }
+                        ctx.stroke();
+                    }
+                });
+            };
+
+            renderList(boardPieces, false);
+            if (activePieces.length) renderList(activePieces, true);
+        }
+
+        function mergeNeighbors(grpId) {
+            let merged = true;
+            while (merged) {
+                merged = false;
+                const grpPieces = pieces.filter(p => p.onBoard && p.group === grpId);
+                if (!grpPieces.length) break;
+                const baseX = grpPieces[0].bx - grpPieces[0].c * TW;
+                const baseY = grpPieces[0].by - grpPieces[0].r * TH;
+
+                for (const gp of grpPieces) {
+                    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+                    for (const [dr, dc] of dirs) {
+                        const nr = gp.r + dr, nc = gp.c + dc;
+                        const nb = pieces.find(p => p.onBoard && p.group !== grpId && p.r === nr && p.c === nc);
+                        if (nb) {
+                            const expectedX = baseX + nb.c * TW;
+                            const expectedY = baseY + nb.r * TH;
+                            if (Math.abs(nb.bx - expectedX) <= 14 && Math.abs(nb.by - expectedY) <= 14) {
+                                const oldGrp = nb.group;
+                                pieces.forEach(p => {
+                                    if (p.onBoard && p.group === oldGrp) {
+                                        p.group = grpId;
+                                        p.bx = baseX + p.c * TW;
+                                        p.by = baseY + p.r * TH;
+                                    }
+                                });
+                                merged = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (merged) break;
+                }
+            }
+
+            const onB = pieces.filter(p => p.onBoard);
+            if (onB.length === N * N && new Set(onB.map(p => p.group)).size === 1) {
+                isSolved = true;
+                pieces.forEach(p => { p.bx = p.c * TW; p.by = p.r * TH; });
+                drawBoard();
+                setTimeout(() => { el('pz-win').style.display = 'flex'; }, 300);
+            }
+        }
+
+        function getBoardCoords(clientX, clientY) {
+            const rect = board.getBoundingClientRect();
+            return {
+                x: (clientX - rect.left) * (W / rect.width),
+                y: (clientY - rect.top) * (H / rect.height)
+            };
+        }
+
+        // Выбор детали из нижней ленты (клик или тап)
+        function handleTraySelect(clientX) {
+            if (isSolved) return;
+            const rect = tray.getBoundingClientRect();
+            const idx = Math.floor((clientX - rect.left - 5) / TRAY_STEP);
+            const list = getVisibleTray();
+            if (idx < 0 || idx >= list.length) return;
+
+            const p = list[idx];
+            trayList = trayList.filter(item => item.id !== p.id);
+            p.onBoard = true;
+            p.bx = Math.round((W / 2 - TW / 2) / TW) * TW;
+            p.by = Math.round((H / 2 - TH / 2) / TH) * TH;
+            updateStats();
+            drawTray();
+            mergeNeighbors(p.group);
+            drawBoard();
+        }
+
+        let trayTouchStartX = 0;
+        tray.addEventListener('mousedown', e => handleTraySelect(e.clientX));
+        tray.addEventListener('touchstart', e => {
+            trayTouchStartX = e.touches[0].clientX;
+        }, { passive: true });
+        tray.addEventListener('touchend', e => {
+            const endX = e.changedTouches[0].clientX;
+            if (Math.abs(endX - trayTouchStartX) < 8) {
+                handleTraySelect(endX);
+            }
+        });
+
+        // Перетаскивание на поле (мышь + палец)
+        function startBoardDrag(clientX, clientY) {
+            if (isSolved) return;
+            const { x: mx, y: my } = getBoardCoords(clientX, clientY);
+            const onB = pieces.filter(p => p.onBoard);
+            for (let i = onB.length - 1; i >= 0; i--) {
+                const p = onB[i];
+                if (mx >= p.bx - 4 && mx <= p.bx + TW + 4 && my >= p.by - 4 && my <= p.by + TH + 4) {
+                    dragGroup = p.group;
+                    const baseX = p.bx - p.c * TW, baseY = p.by - p.r * TH;
+                    dragOffX = mx - baseX; dragOffY = my - baseY;
+                    dragX = mx; dragY = my;
+                    drawBoard();
+                    break;
+                }
+            }
+        }
+
+        function moveBoardDrag(clientX, clientY) {
+            if (dragGroup === null) return;
+            const { x, y } = getBoardCoords(clientX, clientY);
+            dragX = x; dragY = y;
+            drawBoard();
+        }
+
+        function endBoardDrag() {
+            if (dragGroup === null) return;
+            const grp = dragGroup;
+            dragGroup = null;
+
+            let baseX = dragX - dragOffX;
+            let baseY = dragY - dragOffY;
+
+            const snapX = Math.round(baseX / TW) * TW;
+            const snapY = Math.round(baseY / TH) * TH;
+            if (Math.abs(baseX - snapX) < 10 && Math.abs(baseY - snapY) < 10) {
+                baseX = snapX; baseY = snapY;
+            }
+
+            pieces.forEach(p => {
+                if (p.onBoard && p.group === grp) {
+                    p.bx = Math.max(0, Math.min(W - TW, baseX + p.c * TW));
+                    p.by = Math.max(0, Math.min(H - TH, baseY + p.r * TH));
+                }
+            });
+
+            mergeNeighbors(grp);
+            drawBoard();
+        }
+
+        board.addEventListener('mousedown', e => startBoardDrag(e.clientX, e.clientY));
+        window.addEventListener('mousemove', e => moveBoardDrag(e.clientX, e.clientY));
+        window.addEventListener('mouseup', endBoardDrag);
+
+        board.addEventListener('touchstart', e => {
+            if (e.touches.length === 1) {
+                e.preventDefault();
+                startBoardDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: false });
+        board.addEventListener('touchmove', e => {
+            if (dragGroup !== null && e.touches.length === 1) {
+                e.preventDefault();
+                moveBoardDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: false });
+        board.addEventListener('touchend', endBoardDrag);
+
+        // Кнопка образца (работает и по клику, и по удержанию)
+        el('pz-hint-btn').onclick = function() {
+            hintActive = !hintActive;
+            prevCvs.style.display = hintActive ? 'block' : 'none';
+            this.style.background = hintActive ? '#FACC15' : '#3F3F46';
+            this.style.color = hintActive ? '#18181B' : '#FFFFFF';
+        };
+
+        el('pz-edge-btn').onclick = function() {
+            showEdgesOnly = !showEdgesOnly;
+            this.style.background = showEdgesOnly ? '#10B981' : '#2563EB';
+            this.innerText = showEdgesOnly ? '✅ Рамка' : '🔲 Рамка';
+            drawTray();
+        };
+
+        el('pz-upload').onchange = e => {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = ev => {
+                const img = new Image();
+                img.onload = () => {
+                    const c = srcCvs.getContext('2d');
+                    c.clearRect(0, 0, W, H);
+                    c.drawImage(img, 0, 0, W, H);
+                    prevCtx.drawImage(srcCvs, 0, 0);
+                    initGame();
+                };
+                img.src = ev.target.result;
+            };
+            reader.readAsDataURL(file);
+        };
+
+        el('pz-reset-btn').onclick = initGame;
+        el('pz-again-btn').onclick = initGame;
+
+        drawF1Scene();
+        initGame();
+    })();
+    </script>
+</body>
+</html>
